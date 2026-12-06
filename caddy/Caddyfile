@@ -8,6 +8,10 @@
         reverse_proxy todo-auth:8010
     }
     
+    handle /users/* {
+        reverse_proxy todo-auth:8010
+    }
+    
     handle /ai/* {
         reverse_proxy todo-ai:8020
     }
