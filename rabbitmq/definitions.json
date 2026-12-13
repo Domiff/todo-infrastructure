@@ -36,6 +36,13 @@
       "destination": "todo-ai.tasks",
       "destination_type": "queue",
       "routing_key": "tasks.#"
+    },
+    {
+      "source": "todo.tasks.dlx",
+      "vhost": "/",
+      "destination": "todo-ai.tasks.dlq",
+      "destination_type": "queue",
+      "routing_key": "todo-ai.tasks"
     }
   ],
   "queues": [
@@ -56,11 +63,17 @@
       "vhost": "/",
       "durable": true,
       "auto_delete": false
+    },
+    {
+      "name": "todo-ai.tasks.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false
     }
   ],
   "policies": [
     {
-      "name": "todo-tasks-dlx",
+      "name": "todo-bot-tasks-dlx",
       "vhost": "/",
       "pattern": "^todo-bot\\.tasks$",
       "apply-to": "queues",
@@ -70,9 +83,29 @@
       }
     },
     {
-      "name": "todo-tasks-dlq-limits",
+      "name": "todo-bot-tasks-dlq-limits",
       "vhost": "/",
       "pattern": "^todo-bot\\.tasks\\.dlq$",
+      "apply-to": "queues",
+      "definition": {
+        "message-ttl": 1209600000, 
+        "max-length": 10000
+      }
+    },
+    {
+      "name": "todo-ai-tasks-dlx",
+      "vhost": "/",
+      "pattern": "^todo-ai\\.tasks$",
+      "apply-to": "queues",
+      "definition": {
+        "dead-letter-exchange": "todo.tasks.dlx",
+        "dead-letter-routing-key": "todo-ai.tasks"
+      }
+    },
+    {
+      "name": "todo-ai-tasks-dlq-limits",
+      "vhost": "/",
+      "pattern": "^todo-ai\\.tasks\\.dlq$",
       "apply-to": "queues",
       "definition": {
         "message-ttl": 1209600000,

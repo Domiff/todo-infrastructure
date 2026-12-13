@@ -179,6 +179,10 @@ todo-api ──> todo.tasks (topic) ──tasks.#──> todo-bot.tasks ──> 
                     │  todo.tasks.dlx (direct) ──todo-bot.tasks──> todo-bot.tasks.dlq
                     │
                     └──────────────tasks.#──> todo-ai.tasks ──> todo-ai
+                                                   │
+                                                rejected
+                                                   ▼
+                              todo.tasks.dlx ──todo-ai.tasks──> todo-ai.tasks.dlq
 ```
 
 Each consumer has its own queue bound to the same exchange, so every task event is copied to both:
@@ -190,25 +194,27 @@ queue and binding here; todo-api does not change.
 | `todo.tasks`         | topic exchange, durable  | todo-api publishes task events here                      |
 | `todo-bot.tasks`     | queue, durable           | consumed by todo-bot                                     |
 | binding              | `tasks.#`                | every task event (`tasks.created`, `tasks.deleted`, ...) |
-| `todo-ai.tasks`      | queue, durable           | consumed by todo-ai; no dead letter queue yet            |
+| `todo-ai.tasks`      | queue, durable           | consumed by todo-ai                                      |
 | binding              | `tasks.#`                | from `todo.tasks` to `todo-ai.tasks`, every task event   |
-| `todo.tasks.dlx`     | direct exchange, durable | receives dead messages from `todo-bot.tasks`             |
-| `todo-bot.tasks.dlq` | queue, durable           | stores dead messages; nothing consumes it                |
+| `todo.tasks.dlx`     | direct exchange, durable | receives dead messages from consumer queues                |
+| `todo-bot.tasks.dlq` | queue, durable           | stores dead messages from todo-bot; nothing consumes it  |
 | binding              | `todo-bot.tasks`         | from `todo.tasks.dlx` to `todo-bot.tasks.dlq`            |
+| `todo-ai.tasks.dlq`  | queue, durable           | stores dead messages from todo-ai; nothing consumes it   |
+| binding              | `todo-ai.tasks`          | from `todo.tasks.dlx` to `todo-ai.tasks.dlq`             |
 
 ### Dead letter queue
 
-A message that todo-bot rejects without requeue is moved to `todo-bot.tasks.dlq` instead of being
+A message that a consumer rejects without requeue is moved to that service's DLQ instead of being
 deleted. RabbitMQ adds an `x-death` header with the source queue, the reason and the time.
-
-`todo-ai.tasks` has no dead letter queue yet: a message that todo-ai rejects is deleted.
 
 This is configured with policies, not queue arguments, so it applies to existing queues:
 
-| Policy                  | Queue                | Settings                                                     |
-|-------------------------|----------------------|--------------------------------------------------------------|
-| `todo-tasks-dlx`        | `todo-bot.tasks`     | `dead-letter-exchange`, `dead-letter-routing-key`            |
-| `todo-tasks-dlq-limits` | `todo-bot.tasks.dlq` | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
+| Policy                    | Queue                 | Settings                                                     |
+|---------------------------|-----------------------|--------------------------------------------------------------|
+| `todo-bot-tasks-dlx`        | `todo-bot.tasks`      | `dead-letter-exchange`, `dead-letter-routing-key`            |
+| `todo-bot-tasks-dlq-limits` | `todo-bot.tasks.dlq`  | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
+| `todo-ai-tasks-dlx`       | `todo-ai.tasks`       | `dead-letter-exchange`, `dead-letter-routing-key`            |
+| `todo-ai-tasks-dlq-limits`| `todo-ai.tasks.dlq`   | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
 
 Messages leaving the DLQ by TTL or length limit are deleted permanently. To inspect or move
 messages, use the queue's page in the management UI.
