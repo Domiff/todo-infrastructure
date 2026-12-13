@@ -13,6 +13,20 @@
       "type": "direct",
       "durable": true,
       "auto_delete": false
+    },
+    {
+      "name": "todo.users",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false
+    },
+    {
+      "name": "todo.users.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false
     }
   ],
   "bindings": [
@@ -43,6 +57,20 @@
       "destination": "todo-ai.tasks.dlq",
       "destination_type": "queue",
       "routing_key": "todo-ai.tasks"
+    },
+    {
+      "source": "todo.users",
+      "vhost": "/",
+      "destination": "todo-api.users",
+      "destination_type": "queue",
+      "routing_key": "users.#"
+    },
+    {
+      "source": "todo.users.dlx",
+      "vhost": "/",
+      "destination": "todo-api.users.dlq",
+      "destination_type": "queue",
+      "routing_key": "todo-api.users"
     }
   ],
   "queues": [
@@ -66,6 +94,18 @@
     },
     {
       "name": "todo-ai.tasks.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false
+    },
+    {
+      "name": "todo-api.users",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false
+    },
+    {
+      "name": "todo-api.users.dlq",
       "vhost": "/",
       "durable": true,
       "auto_delete": false
@@ -106,6 +146,26 @@
       "name": "todo-ai-tasks-dlq-limits",
       "vhost": "/",
       "pattern": "^todo-ai\\.tasks\\.dlq$",
+      "apply-to": "queues",
+      "definition": {
+        "message-ttl": 1209600000,
+        "max-length": 10000
+      }
+    },
+    {
+      "name": "todo-api-users-dlx",
+      "vhost": "/",
+      "pattern": "^todo-api\\.users$",
+      "apply-to": "queues",
+      "definition": {
+        "dead-letter-exchange": "todo.users.dlx",
+        "dead-letter-routing-key": "todo-api.users"
+      }
+    },
+    {
+      "name": "todo-api-users-dlq-limits",
+      "vhost": "/",
+      "pattern": "^todo-api\\.users\\.dlq$",
       "apply-to": "queues",
       "definition": {
         "message-ttl": 1209600000,

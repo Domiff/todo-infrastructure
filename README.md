@@ -12,7 +12,7 @@ external Docker network **`todo-network`**.
 |---------------|----------------------|-------------------------------|---------------------------------------------|--------------------|
 | PostgreSQL 16 | `todo-pg`            | `todo-pg:5432`                | `POSTGRES_PORT`                             | todo-api, todo-auth (own databases, see [PostgreSQL](#postgresql)) |
 | Redis 8       | `todo-redis`         | `todo-redis:6379`             | — (not published)                           | todo-bot (FSM), todo-auth (token blocklist) |
-| RabbitMQ 4    | `todo-rabbitmq`      | `todo-rabbitmq:5672`          | `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | todo-api, todo-bot, todo-ai |
+| RabbitMQ 4    | `todo-rabbitmq`      | `todo-rabbitmq:5672`          | `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | todo-api, todo-auth, todo-bot, todo-ai |
 | rabbitmq-init | `todo-rabbitmq-init` | —                             | —                                           | one-shot job       |
 | Grafana       | `todo-grafana`       | `todo-grafana:3000`           | `GRAFANA_PORT`                              | you                |
 | Loki          | `todo-loki`          | `todo-loki:3100`              | `LOKI_PORT`                                 | Alloy, Grafana     |
@@ -63,7 +63,7 @@ clash with other compose projects attached to it.
    CADDY_HTTPS_PORT=443              # host port for HTTPS (container port 443)
    ```
 
-   The services (todo-api, todo-bot, todo-ai) must use the same `RABBITMQ_*` credentials in their
+   The services (todo-api, todo-auth, todo-bot, todo-ai) must use the same `RABBITMQ_*` credentials in their
    own `.env` files. For PostgreSQL each service has **its own user and database** instead of the
    superuser above, see [PostgreSQL](#postgresql).
 
@@ -168,8 +168,10 @@ Caddy starts without the services and returns `502` for a route until its contai
 ## RabbitMQ topology
 
 The broker topology is described in [`rabbitmq/definitions.json`](rabbitmq/definitions.json) and owned by this repo,
-not by the services: todo-api only publishes to an exchange, todo-bot and todo-ai only consume from
-their queues.
+not by the services: publishers only send to an exchange, consumers only read their queue
+(`ensure=False` in code). Each domain has its own exchange (`todo.tasks`, `todo.users`).
+
+### Task events
 
 ```
 todo-api ──> todo.tasks (topic) ──tasks.#──> todo-bot.tasks ──> todo-bot
@@ -185,7 +187,7 @@ todo-api ──> todo.tasks (topic) ──tasks.#──> todo-bot.tasks ──> 
                               todo.tasks.dlx ──todo-ai.tasks──> todo-ai.tasks.dlq
 ```
 
-Each consumer has its own queue bound to the same exchange, so every task event is copied to both:
+Each consumer has its own queue bound to `todo.tasks`, so every task event is copied to both:
 todo-bot sends notifications, todo-ai indexes the task for search. A new consumer only needs a new
 queue and binding here; todo-api does not change.
 
@@ -196,11 +198,33 @@ queue and binding here; todo-api does not change.
 | binding              | `tasks.#`                | every task event (`tasks.created`, `tasks.deleted`, ...) |
 | `todo-ai.tasks`      | queue, durable           | consumed by todo-ai                                      |
 | binding              | `tasks.#`                | from `todo.tasks` to `todo-ai.tasks`, every task event   |
-| `todo.tasks.dlx`     | direct exchange, durable | receives dead messages from consumer queues                |
+| `todo.tasks.dlx`     | direct exchange, durable | dead letters from task consumer queues                   |
 | `todo-bot.tasks.dlq` | queue, durable           | stores dead messages from todo-bot; nothing consumes it  |
 | binding              | `todo-bot.tasks`         | from `todo.tasks.dlx` to `todo-bot.tasks.dlq`            |
 | `todo-ai.tasks.dlq`  | queue, durable           | stores dead messages from todo-ai; nothing consumes it   |
 | binding              | `todo-ai.tasks`          | from `todo.tasks.dlx` to `todo-ai.tasks.dlq`             |
+
+### User events
+
+```
+todo-auth ──> todo.users (topic) ──users.#──> todo-api.users ──> todo-api
+                    │                              │
+                    │                           rejected
+                    │                              ▼
+                    │  todo.users.dlx (direct) ──todo-api.users──> todo-api.users.dlq
+```
+
+todo-auth publishes user lifecycle events (for example `users.deleted` via the outbox). todo-api
+consumes from `todo-api.users`. More consumers can subscribe with their own queue on `todo.users`.
+
+| Object               | Type                     | Notes                                                    |
+|----------------------|--------------------------|----------------------------------------------------------|
+| `todo.users`         | topic exchange, durable  | todo-auth publishes user events here                     |
+| `todo-api.users`     | queue, durable           | consumed by todo-api                                     |
+| binding              | `users.#`                | every user event (`users.deleted`, ...)                  |
+| `todo.users.dlx`     | direct exchange, durable | dead letters from user consumer queues                   |
+| `todo-api.users.dlq` | queue, durable           | stores dead messages from todo-api; nothing consumes it  |
+| binding              | `todo-api.users`         | from `todo.users.dlx` to `todo-api.users.dlq`            |
 
 ### Dead letter queue
 
@@ -209,12 +233,14 @@ deleted. RabbitMQ adds an `x-death` header with the source queue, the reason and
 
 This is configured with policies, not queue arguments, so it applies to existing queues:
 
-| Policy                    | Queue                 | Settings                                                     |
-|---------------------------|-----------------------|--------------------------------------------------------------|
-| `todo-bot-tasks-dlx`        | `todo-bot.tasks`      | `dead-letter-exchange`, `dead-letter-routing-key`            |
-| `todo-bot-tasks-dlq-limits` | `todo-bot.tasks.dlq`  | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
-| `todo-ai-tasks-dlx`       | `todo-ai.tasks`       | `dead-letter-exchange`, `dead-letter-routing-key`            |
-| `todo-ai-tasks-dlq-limits`| `todo-ai.tasks.dlq`   | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
+| Policy                      | Queue                  | Settings                                                     |
+|-----------------------------|------------------------|--------------------------------------------------------------|
+| `todo-bot-tasks-dlx`        | `todo-bot.tasks`       | `dead-letter-exchange`, `dead-letter-routing-key`            |
+| `todo-bot-tasks-dlq-limits` | `todo-bot.tasks.dlq`   | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
+| `todo-ai-tasks-dlx`         | `todo-ai.tasks`        | `dead-letter-exchange`, `dead-letter-routing-key`            |
+| `todo-ai-tasks-dlq-limits`  | `todo-ai.tasks.dlq`    | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
+| `todo-api-users-dlx`        | `todo-api.users`       | `dead-letter-exchange`, `dead-letter-routing-key`            |
+| `todo-api-users-dlq-limits` | `todo-api.users.dlq`   | `message-ttl` 14 days, `max-length` 10000 (oldest removed)  |
 
 Messages leaving the DLQ by TTL or length limit are deleted permanently. To inspect or move
 messages, use the queue's page in the management UI.
