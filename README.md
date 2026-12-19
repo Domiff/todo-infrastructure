@@ -91,14 +91,15 @@ must already be healthy when they start.
 ## Reverse proxy
 
 [Caddy](https://caddyserver.com/docs/) is the entry point for todo-api and todo-auth. It serves
-the Django static files itself, sends `/auth/*` to todo-auth and everything else to todo-api:
+the Django static files itself, sends `/auth/*` and `/users/*` to todo-auth, `/ai/*` to todo-ai,
+and `/tasks/*` and `/categories/*` to todo-api:
 
 ```
                     ┌─────────────────── todo-caddy ───────────────────┐
 browser ──HTTP(S)──>│  /static/*  → /srv/static (volume todo-static)   │
                     │  /auth/*, /users/*   → todo-auth:8010 (Uvicorn)  │
                     │  /ai/*    → todo-ai:8020 (Uvicorn)               │
-                    │  everything else → todo-backend:8000 (Daphne)    │
+                    │  /tasks/*, /categories/* → todo-backend:8000 (Daphne) │
                     └──────────────────────────────────────────────────┘
 ```
 
@@ -163,7 +164,8 @@ they expire (they are valid for 90 days). Keep the volume: without it Caddy requ
 certificate on every recreate and quickly hits Let's Encrypt rate limits.
 
 Caddy starts without the services and returns `502` for a route until its container is up:
-`/auth/*` until `todo-auth`, everything else except `/static/*` until `todo-backend`.
+`/auth/*` and `/users/*` until `todo-auth`, `/ai/*` until `todo-ai`, `/tasks/*` and
+`/categories/*` until `todo-backend`.
 
 ## RabbitMQ topology
 

@@ -16,7 +16,11 @@
         reverse_proxy todo-ai:8020
     }
 
-    handle {
+    handle /tasks/* {
+        reverse_proxy todo-backend:8000
+    }
+
+    handle /categories/* {
         reverse_proxy todo-backend:8000
     }
 }
